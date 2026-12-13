@@ -1,6 +1,6 @@
-// 最後更新：2026-12-13 17:05（台北時間）
-// 誰幫忙的：Claude Code（Claude Opus 5.5）
-// 修改摘要：新增筆記工具 list_notes、get_note、create_note；API_VERSION 改 2；平台還沒部署新端點時回白話說明。
+// 最後更新：2026-12-14 06:08（台北時間）
+// 誰幫忙的：看笑小柏 worker（Antigravity）
+// 修改摘要：修正 get_note 收到空白 id 時誤打列表端點並拋出 TypeError 的問題。
 //
 // 看我笑話外掛的本機連線程式（jokesonme 平台 change claude-ticket-tools、notes-claude-tools-and-filter；spec「Plugin tools」「Note API」）。
 // 讓 Claude 在任何資料夾替本人開票、查票、認領、交付、驗收，以及列出、查看、新增筆記。每個工具都轉呼叫平台的 /api/claude/* 端點，
@@ -293,7 +293,10 @@ export const TOOLS = [
     description: '看一則筆記的完整內容、分類、場次、作者、時間與網頁連結。id 從 list_notes 的結果取得。',
     inputSchema: { type: 'object', properties: { id: { type: 'string', description: '筆記 id（list_notes 每行最前面那串）' } }, required: ['id'], additionalProperties: false },
     async run(ctx, args) {
-      const r = await ctx.call(`/api/claude/notes/${encodeURIComponent(String(args.id ?? '').trim())}`);
+      if (!readLink(ctx.cfg.tokenFile)) return { ok: false, error: MSG.notLinked };
+      const id = String(args.id ?? '').trim();
+      if (!id) return { ok: false, error: '找不到這則筆記' };
+      const r = await ctx.call(`/api/claude/notes/${encodeURIComponent(id)}`);
       if (!r.ok) return r;
       return { ok: true, text: noteDetail(r.data.note) };
     },

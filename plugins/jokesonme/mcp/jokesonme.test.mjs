@@ -1,6 +1,6 @@
-// 最後更新：2026-12-13 17:10（台北時間）
-// 誰幫忙的：Claude Code（Claude Opus 5.5）
-// 修改摘要：新增筆記工具（list_notes、get_note、create_note）、API 版本 2、平台未部署時的說明等測試。
+// 最後更新：2026-12-14 06:07（台北時間）
+// 誰幫忙的：看笑小柏 worker（Antigravity）
+// 修改摘要：補上 get_note 空白 id 防呆測試與 JSON-RPC 呼叫 list_notes 未連結驗證。
 //
 // 看我笑話外掛本機連線程式的測試（spec「Plugin tools」「Note API」）。不連網：平台用假的 fetch。
 import { test } from 'node:test';
@@ -164,6 +164,18 @@ test('看一則筆記：全文、分類、場次與網址；找不到時轉達�
   assert.deepEqual(await tool('get_note').run(ctx, { id: 'nope' }), { ok: false, error: '找不到這則筆記' });
 });
 
+test('看一則筆記：id 為空或只有空白時直接回找不到，不誤打列表端點', async () => {
+  const file = tmpFile();
+  writeLink(file, { baseUrl: 'http://x', token: TOKEN, name: '柏文' });
+  const p = fakePlatform({
+    'GET /api/claude/notes/': { status: 200, body: { notes: [], categories: [], shows: [] } },
+  });
+  const ctx = ctxWith(file, p.fetchImpl);
+  assert.deepEqual(await tool('get_note').run(ctx, { id: '' }), { ok: false, error: '找不到這則筆記' });
+  assert.deepEqual(await tool('get_note').run(ctx, { id: '   ' }), { ok: false, error: '找不到這則筆記' });
+  assert.equal(p.calls.length, 0);
+});
+
 test('新增筆記：送出內容與場次，回分類與網址；不帶場次就不送 show；平台拒絕時轉達原因', async () => {
   const file = tmpFile();
   writeLink(file, { baseUrl: 'http://x', token: TOKEN, name: '柏文' });
@@ -214,12 +226,14 @@ test('JSON-RPC：initialize、tools/list、tools/call、通知不回、未知方
   send({ id: 2, method: 'tools/list' });
   send({ id: 3, method: 'tools/call', params: { name: 'list_tickets', arguments: {} } });
   send({ id: 4, method: 'nope' });
+  send({ id: 5, method: 'tools/call', params: { name: 'list_notes', arguments: {} } });
   await new Promise((r) => setTimeout(r, 50));
   const byId = Object.fromEntries(out.map((m) => [m.id, m]));
-  assert.equal(out.length, 4, '通知不回應');
+  assert.equal(out.length, 5, '通知不回應');
   assert.equal(byId[1].result.serverInfo.name, 'jokesonme');
   assert.equal(byId[2].result.tools.length, 9);
   assert.equal(byId[1].result.serverInfo.version, '1.2.0');
   assert.deepEqual(byId[3].result, { content: [{ type: 'text', text: MSG.notLinked }], isError: true });
   assert.equal(byId[4].error.code, -32601);
+  assert.deepEqual(byId[5].result, { content: [{ type: 'text', text: MSG.notLinked }], isError: true });
 });
