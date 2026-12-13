@@ -6,7 +6,7 @@
     {
       "name": "jokesonme",
       "source": "./plugins/jokesonme",
-      "description": "看我笑話：在任何資料夾請 Claude 開票、查票、認領、交付、驗收（看我笑話平台「開發」頁）"
+      "description": "看我笑話：在任何資料夾請 Claude 開票、查票、認領、交付、驗收（看我笑話平台「開發」頁），以及列出、查看、新增筆記（「筆記」頁）"
     }
   ]
 }

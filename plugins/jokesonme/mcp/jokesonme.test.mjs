@@ -1,11 +1,15 @@
-// 看我笑話外掛本機連線程式的測試（spec「Plugin tools」）。不連網：平台用假的 fetch。
+// 最後更新：2026-12-13 17:10（台北時間）
+// 誰幫忙的：Claude Code（Claude Opus 5.5）
+// 修改摘要：新增筆記工具（list_notes、get_note、create_note）、API 版本 2、平台未部署時的說明等測試。
+//
+// 看我笑話外掛本機連線程式的測試（spec「Plugin tools」「Note API」）。不連網：平台用假的 fetch。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, statSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
-import { MSG, TOOLS, makeCaller, readLink, serve, writeLink } from './jokesonme.mjs';
+import { API_VERSION, MSG, TOOLS, makeCaller, readLink, serve, writeLink } from './jokesonme.mjs';
 
 const TOKEN = `jk_cl_${'a'.repeat(64)}`;
 const CODE = `jk_link_${'b'.repeat(24)}`;
@@ -29,17 +33,21 @@ const ctxWith = (file, fetchImpl, urlOverride = null) => {
   return { cfg, call: makeCaller(cfg, fetchImpl) };
 };
 
-test('六個工具都在，會寫入平台的兩個描述開頭要求先確認', () => {
-  assert.deepEqual(TOOLS.map((t) => t.name), ['whoami', 'link_account', 'list_tickets', 'get_ticket', 'create_ticket', 'act_on_ticket']);
-  for (const n of ['create_ticket', 'act_on_ticket']) assert.match(tool(n).description, /呼叫前一定要先把要送出的內容完整列給使用者看/);
-  assert.doesNotMatch(tool('list_tickets').description, /呼叫前一定要/);
+test('九個工具都在，會寫入平台的三個描述要求先確認', () => {
+  assert.deepEqual(TOOLS.map((t) => t.name), ['whoami', 'link_account', 'list_tickets', 'get_ticket', 'create_ticket', 'act_on_ticket', 'list_notes', 'get_note', 'create_note']);
+  for (const n of ['create_ticket', 'act_on_ticket', 'create_note']) assert.match(tool(n).description, /呼叫前一定要先把要送出的內容完整列給使用者看/);
+  for (const n of ['list_tickets', 'list_notes', 'get_note']) assert.doesNotMatch(tool(n).description, /呼叫前一定要/);
 });
 
-test('spec 情境：沒連結就請 Claude 開票 → 回連結說明，而且沒有打平台', async () => {
+test('API 版本 2，要跟平台 platform/lib/claude/tokens.ts 一樣', () => {
+  assert.equal(API_VERSION, 2);
+});
+
+test('spec 情境：沒連結就請 Claude 開票或看筆記 → 回連結說明，而且沒有打平台', async () => {
   const p = fakePlatform({});
   const ctx = ctxWith(tmpFile(), p.fetchImpl);
-  for (const n of ['whoami', 'list_tickets', 'get_ticket', 'create_ticket', 'act_on_ticket']) {
-    const r = await tool(n).run(ctx, { number: 1, title: 't', category: '新功能', description: '', action: 'claim' });
+  for (const n of ['whoami', 'list_tickets', 'get_ticket', 'create_ticket', 'act_on_ticket', 'list_notes', 'get_note', 'create_note']) {
+    const r = await tool(n).run(ctx, { number: 1, title: 't', category: '新功能', description: '', action: 'claim', id: 'x', text: '筆記' });
     assert.deepEqual(r, { ok: false, error: MSG.notLinked }, n);
   }
   assert.equal(p.calls.length, 0);
@@ -101,6 +109,94 @@ test('列票、開票、動作：把平台結果寫成中文，分類用中文�
   assert.deepEqual(await tool('act_on_ticket').run(ctx, { number: 3, action: 'accept' }), { ok: false, error: '認領人不能驗收自己做的票，請回報人或管理員驗收' });
 });
 
+const NOTE = {
+  id: 'n1', author: '柏文', createdAt: '2026-12-01T10:30:00Z', category: '看我笑話',
+  show: { id: 's-nov', name: '第 2 季 11 月號', performanceDate: '2026-11-20' }, viaLine: false, excerpt: '開場改快問快答',
+};
+
+test('spec 情境：依場次列筆記 → 帶 show 參數，輸出分類、場次、作者、時間、摘要與可篩選的選項', async () => {
+  const file = tmpFile();
+  writeLink(file, { baseUrl: 'http://x', token: TOKEN, name: '柏文' });
+  const p = fakePlatform({
+    'GET /api/claude/notes?show=%E7%AC%AC+2+%E5%AD%A3+11+%E6%9C%88%E8%99%9F': {
+      status: 200,
+      body: {
+        notes: [NOTE, { ...NOTE, id: 'n2', show: null, category: '未分演出', viaLine: true, excerpt: '讓觀眾投票' }],
+        categories: [{ category: '看我笑話', count: 1 }, { category: '專場', count: 0 }, { category: '未分演出', count: 1 }],
+        shows: [{ id: 's-nov', name: '第 2 季 11 月號', performanceDate: '2026-11-20', category: '看我笑話', count: 1 }],
+      },
+    },
+  });
+  const r = await tool('list_notes').run(ctxWith(file, p.fetchImpl), { show: '第 2 季 11 月號' });
+  assert.equal(p.calls[0].headers.authorization, `Bearer ${TOKEN}`);
+  assert.equal(
+    r.text,
+    [
+      'n1｜看我笑話｜第 2 季 11 月號｜柏文 2026-12-01 10:30：開場改快問快答',
+      'n2｜未分演出｜未分演出｜柏文 2026-12-01 10:30（LINE）：讓觀眾投票',
+      '',
+      '可篩選的分類：看我笑話（1）、未分演出（1）',
+      '有筆記的場次：第 2 季 11 月號 2026-11-20（1）',
+    ].join('\n'),
+  );
+});
+
+test('列筆記：分類與已封存的參數；沒有結果時說沒有', async () => {
+  const file = tmpFile();
+  writeLink(file, { baseUrl: 'http://x', token: TOKEN, name: '柏文' });
+  const p = fakePlatform({ 'GET /api/claude/notes?category=%E5%B0%88%E5%A0%B4&archived=1': { status: 200, body: { notes: [], categories: [], shows: [] } } });
+  const r = await tool('list_notes').run(ctxWith(file, p.fetchImpl), { category: '專場', archived: true });
+  assert.equal(r.text, '沒有符合的筆記。');
+});
+
+test('看一則筆記：全文、分類、場次與網址；找不到時轉達平台的中文原因', async () => {
+  const file = tmpFile();
+  writeLink(file, { baseUrl: 'http://x', token: TOKEN, name: '柏文' });
+  const p = fakePlatform({
+    'GET /api/claude/notes/n1': { status: 200, body: { note: { ...NOTE, text: '# 開場\n- 快問快答', archived: false, url: 'http://x/ideas?show=s-nov' } } },
+    'GET /api/claude/notes/nope': { status: 404, body: { error: '找不到這則筆記' } },
+  });
+  const ctx = ctxWith(file, p.fetchImpl);
+  const r = await tool('get_note').run(ctx, { id: 'n1' });
+  assert.match(r.text, /分類：看我笑話　場次：第 2 季 11 月號（2026-11-20）/);
+  assert.match(r.text, /網頁：http:\/\/x\/ideas\?show=s-nov/);
+  assert.match(r.text, /# 開場\n- 快問快答$/);
+  assert.deepEqual(await tool('get_note').run(ctx, { id: 'nope' }), { ok: false, error: '找不到這則筆記' });
+});
+
+test('新增筆記：送出內容與場次，回分類與網址；不帶場次就不送 show；平台拒絕時轉達原因', async () => {
+  const file = tmpFile();
+  writeLink(file, { baseUrl: 'http://x', token: TOKEN, name: '柏文' });
+  const p = fakePlatform({
+    'POST /api/claude/notes': { status: 201, body: { id: 'n9', url: 'http://x/ideas?show=s-nov', category: '看我笑話', show: { id: 's-nov', name: '第 2 季 11 月號', performanceDate: '2026-11-20' } } },
+  });
+  const ctx = ctxWith(file, p.fetchImpl);
+  const r = await tool('create_note').run(ctx, { text: '開場改快問快答', show: '第 2 季 11 月號' });
+  assert.equal(r.text, '已新增筆記（看我笑話／第 2 季 11 月號）：http://x/ideas?show=s-nov');
+  assert.deepEqual(p.calls[0].body, { text: '開場改快問快答', show: '第 2 季 11 月號' });
+  await tool('create_note').run(ctx, { text: '讓觀眾投票' });
+  assert.deepEqual(p.calls[1].body, { text: '讓觀眾投票' });
+
+  const bad = fakePlatform({ 'POST /api/claude/notes': { status: 400, body: { error: '找不到這場演出：亂寫' } } });
+  assert.deepEqual(await tool('create_note').run(ctxWith(file, bad.fetchImpl), { text: 'x', show: '亂寫' }), { ok: false, error: '找不到這場演出：亂寫' });
+});
+
+test('已撤銷或沒有筆記權限：401 轉連結說明、403 轉達平台原因', async () => {
+  const file = tmpFile();
+  writeLink(file, { baseUrl: 'http://x', token: TOKEN, name: '柏文' });
+  const revoked = fakePlatform({ 'GET /api/claude/notes': { status: 401, body: { error: 'revoked' } } });
+  assert.deepEqual(await tool('list_notes').run(ctxWith(file, revoked.fetchImpl), {}), { ok: false, error: MSG.notLinked });
+  const denied = fakePlatform({ 'POST /api/claude/notes': { status: 403, body: { error: '你沒有筆記頁的權限' } } });
+  assert.deepEqual(await tool('create_note').run(ctxWith(file, denied.fetchImpl), { text: 'x' }), { ok: false, error: '你沒有筆記頁的權限' });
+});
+
+test('平台還沒部署筆記端點（404 而且沒有中文原因）→ 回「平台還沒更新」', async () => {
+  const file = tmpFile();
+  writeLink(file, { baseUrl: 'http://x', token: TOKEN, name: '柏文' });
+  const ctx = ctxWith(file, async () => new Response('<html>404</html>', { status: 404, headers: { 'content-type': 'text/html' } }));
+  assert.deepEqual(await tool('list_notes').run(ctx, {}), { ok: false, error: MSG.platformOld });
+});
+
 test('連不到平台：回固定的離線說明', async () => {
   const file = tmpFile();
   writeLink(file, { baseUrl: 'http://x', token: TOKEN, name: '傑哥' });
@@ -122,7 +218,8 @@ test('JSON-RPC：initialize、tools/list、tools/call、通知不回、未知方
   const byId = Object.fromEntries(out.map((m) => [m.id, m]));
   assert.equal(out.length, 4, '通知不回應');
   assert.equal(byId[1].result.serverInfo.name, 'jokesonme');
-  assert.equal(byId[2].result.tools.length, 6);
+  assert.equal(byId[2].result.tools.length, 9);
+  assert.equal(byId[1].result.serverInfo.version, '1.2.0');
   assert.deepEqual(byId[3].result, { content: [{ type: 'text', text: MSG.notLinked }], isError: true });
   assert.equal(byId[4].error.code, -32601);
 });
