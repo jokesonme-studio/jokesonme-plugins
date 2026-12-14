@@ -1,6 +1,6 @@
-// 最後更新：2026-12-14 06:07（台北時間）
-// 誰幫忙的：看笑小柏 worker（Antigravity）
-// 修改摘要：補上 get_note 空白 id 防呆測試與 JSON-RPC 呼叫 list_notes 未連結驗證。
+// 最後更新：2026-12-14 09:45（台北時間）
+// 誰幫忙的：OpenBot／Claude Opus 5.5
+// 修改摘要：筆記測試改成平台第三輪的三分類（演出筆記／看笑營運／未分類筆記）與場次的演出類別欄位。
 //
 // 看我笑話外掛本機連線程式的測試（spec「Plugin tools」「Note API」）。不連網：平台用假的 fetch。
 import { test } from 'node:test';
@@ -110,8 +110,8 @@ test('列票、開票、動作：把平台結果寫成中文，分類用中文�
 });
 
 const NOTE = {
-  id: 'n1', author: '柏文', createdAt: '2026-12-01T10:30:00Z', category: '看我笑話',
-  show: { id: 's-nov', name: '第 2 季 11 月號', performanceDate: '2026-11-20' }, viaLine: false, excerpt: '開場改快問快答',
+  id: 'n1', author: '柏文', createdAt: '2026-12-01T10:30:00Z', category: '演出筆記',
+  show: { id: 's-nov', name: '第 2 季 11 月號', performanceDate: '2026-11-20', series: '看我笑話' }, viaLine: false, excerpt: '開場改快問快答',
 };
 
 test('spec 情境：依場次列筆記 → 帶 show 參數，輸出分類、場次、作者、時間、摘要與可篩選的選項', async () => {
@@ -121,9 +121,9 @@ test('spec 情境：依場次列筆記 → 帶 show 參數，輸出分類、場�
     'GET /api/claude/notes?show=%E7%AC%AC+2+%E5%AD%A3+11+%E6%9C%88%E8%99%9F': {
       status: 200,
       body: {
-        notes: [NOTE, { ...NOTE, id: 'n2', show: null, category: '未分演出', viaLine: true, excerpt: '讓觀眾投票' }],
-        categories: [{ category: '看我笑話', count: 1 }, { category: '專場', count: 0 }, { category: '未分演出', count: 1 }],
-        shows: [{ id: 's-nov', name: '第 2 季 11 月號', performanceDate: '2026-11-20', category: '看我笑話', count: 1 }],
+        notes: [NOTE, { ...NOTE, id: 'n2', show: null, category: '未分類筆記', viaLine: true, excerpt: '讓觀眾投票' }],
+        categories: [{ category: '演出筆記', count: 1 }, { category: '看笑營運', count: 0 }, { category: '未分類筆記', count: 1 }],
+        shows: [{ id: 's-nov', name: '第 2 季 11 月號', performanceDate: '2026-11-20', series: '看我笑話', count: 1 }],
       },
     },
   });
@@ -132,21 +132,24 @@ test('spec 情境：依場次列筆記 → 帶 show 參數，輸出分類、場�
   assert.equal(
     r.text,
     [
-      'n1｜看我笑話｜第 2 季 11 月號｜柏文 2026-12-01 10:30：開場改快問快答',
-      'n2｜未分演出｜未分演出｜柏文 2026-12-01 10:30（LINE）：讓觀眾投票',
+      'n1｜演出筆記｜第 2 季 11 月號｜柏文 2026-12-01 10:30：開場改快問快答',
+      'n2｜未分類筆記｜—｜柏文 2026-12-01 10:30（LINE）：讓觀眾投票',
       '',
-      '可篩選的分類：看我笑話（1）、未分演出（1）',
+      '可篩選的分類：演出筆記（1）、未分類筆記（1）',
       '有筆記的場次：第 2 季 11 月號 2026-11-20（1）',
     ].join('\n'),
   );
 });
 
-test('列筆記：分類與已封存的參數；沒有結果時說沒有', async () => {
+test('列筆記：分類（新三分類或舊的演出類別）與已封存的參數；沒有結果時說沒有', async () => {
   const file = tmpFile();
   writeLink(file, { baseUrl: 'http://x', token: TOKEN, name: '柏文' });
   const p = fakePlatform({ 'GET /api/claude/notes?category=%E5%B0%88%E5%A0%B4&archived=1': { status: 200, body: { notes: [], categories: [], shows: [] } } });
   const r = await tool('list_notes').run(ctxWith(file, p.fetchImpl), { category: '專場', archived: true });
   assert.equal(r.text, '沒有符合的筆記。');
+  const p2 = fakePlatform({ 'GET /api/claude/notes?category=%E6%9C%AA%E5%88%86%E9%A1%9E%E7%AD%86%E8%A8%98': { status: 200, body: { notes: [], categories: [], shows: [] } } });
+  assert.equal((await tool('list_notes').run(ctxWith(file, p2.fetchImpl), { category: '未分類筆記' })).text, '沒有符合的筆記。');
+  assert.deepEqual(tool('list_notes').inputSchema.properties.category.enum.slice(0, 3), ['演出筆記', '看笑營運', '未分類筆記']);
 });
 
 test('看一則筆記：全文、分類、場次與網址；找不到時轉達平台的中文原因', async () => {
@@ -158,7 +161,7 @@ test('看一則筆記：全文、分類、場次與網址；找不到時轉達�
   });
   const ctx = ctxWith(file, p.fetchImpl);
   const r = await tool('get_note').run(ctx, { id: 'n1' });
-  assert.match(r.text, /分類：看我笑話　場次：第 2 季 11 月號（2026-11-20）/);
+  assert.match(r.text, /分類：演出筆記　場次：第 2 季 11 月號（2026-11-20）/);
   assert.match(r.text, /網頁：http:\/\/x\/ideas\?show=s-nov/);
   assert.match(r.text, /# 開場\n- 快問快答$/);
   assert.deepEqual(await tool('get_note').run(ctx, { id: 'nope' }), { ok: false, error: '找不到這則筆記' });
@@ -180,11 +183,11 @@ test('新增筆記：送出內容與場次，回分類與網址；不帶場次�
   const file = tmpFile();
   writeLink(file, { baseUrl: 'http://x', token: TOKEN, name: '柏文' });
   const p = fakePlatform({
-    'POST /api/claude/notes': { status: 201, body: { id: 'n9', url: 'http://x/ideas?show=s-nov', category: '看我笑話', show: { id: 's-nov', name: '第 2 季 11 月號', performanceDate: '2026-11-20' } } },
+    'POST /api/claude/notes': { status: 201, body: { id: 'n9', url: 'http://x/ideas?show=s-nov', category: '演出筆記', show: { id: 's-nov', name: '第 2 季 11 月號', performanceDate: '2026-11-20', series: '看我笑話' } } },
   });
   const ctx = ctxWith(file, p.fetchImpl);
   const r = await tool('create_note').run(ctx, { text: '開場改快問快答', show: '第 2 季 11 月號' });
-  assert.equal(r.text, '已新增筆記（看我笑話／第 2 季 11 月號）：http://x/ideas?show=s-nov');
+  assert.equal(r.text, '已新增筆記（演出筆記／第 2 季 11 月號）：http://x/ideas?show=s-nov');
   assert.deepEqual(p.calls[0].body, { text: '開場改快問快答', show: '第 2 季 11 月號' });
   await tool('create_note').run(ctx, { text: '讓觀眾投票' });
   assert.deepEqual(p.calls[1].body, { text: '讓觀眾投票' });

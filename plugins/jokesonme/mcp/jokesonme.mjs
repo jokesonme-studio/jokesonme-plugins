@@ -1,6 +1,6 @@
-// 最後更新：2026-12-14 06:08（台北時間）
-// 誰幫忙的：看笑小柏 worker（Antigravity）
-// 修改摘要：修正 get_note 收到空白 id 時誤打列表端點並拋出 TypeError 的問題。
+// 最後更新：2026-12-14 09:45（台北時間）
+// 誰幫忙的：OpenBot／Claude Opus 5.5
+// 修改摘要：筆記分類對齊平台第三輪：演出筆記／看笑營運／未分類筆記（演出類別仍可篩），沒掛演出的場次欄顯示「—」。
 //
 // 看我笑話外掛的本機連線程式（jokesonme 平台 change claude-ticket-tools、notes-claude-tools-and-filter；spec「Plugin tools」「Note API」）。
 // 讓 Claude 在任何資料夾替本人開票、查票、認領、交付、驗收，以及列出、查看、新增筆記。每個工具都轉呼叫平台的 /api/claude/* 端點，
@@ -135,7 +135,7 @@ export function ticketDetail(d) {
 }
 
 const when = (iso) => (iso ? iso.slice(0, 16).replace('T', ' ') : '');
-const showText = (n) => (n.show ? n.show.name : '未分演出');
+const showText = (n) => (n.show ? n.show.name : '—');
 
 export function noteLine(n) {
   return `${n.id}｜${n.category}｜${showText(n)}｜${n.author} ${when(n.createdAt)}${n.viaLine ? '（LINE）' : ''}：${n.excerpt}`;
@@ -267,12 +267,13 @@ export const TOOLS = [
     name: 'list_notes',
     description:
       '列出看我笑話平台「筆記」頁的筆記（每則有 id、分類、場次、作者、時間、摘要）。預設列未封存的全部筆記；' +
-      'category 只看某一類（分類＝筆記所屬演出的類別，沒掛演出是「未分演出」）；show 只看某一場（演出名稱或 id）；archived=true 列已封存。' +
+      'category 只看某一類：分類有三個——演出筆記（有掛演出的）、看笑營運、未分類筆記（沒掛演出、也不是看笑營運的，LINE /筆記 存進來的都在這）；' +
+      '想看某一類演出的筆記可帶演出類別（看我笑話／現代問題維修中心／專場）；show 只看某一場（演出名稱或 id）；archived=true 列已封存。' +
       '結果最後會附可篩選的分類與有筆記的場次。要看全文用 get_note。',
     inputSchema: {
       type: 'object',
       properties: {
-        category: { type: 'string', enum: ['看我笑話', '現代問題維修中心', '專場', '未分演出'], description: '分類' },
+        category: { type: 'string', enum: ['演出筆記', '看笑營運', '未分類筆記', '看我笑話', '現代問題維修中心', '專場'], description: '分類（前三個）或演出類別（後三個）' },
         show: { type: 'string', description: '場次：演出的完整名稱或 id' },
         archived: { type: 'boolean', description: '列已封存的筆記' },
       },
@@ -305,7 +306,7 @@ export const TOOLS = [
     name: 'create_note',
     description:
       `在看我笑話平台「筆記」頁新增一則筆記，作者是使用者本人。${CONFIRM_FIRST}` +
-      '要放到某一場就帶 show（演出完整名稱或 id，不確定名稱先用 list_notes 看場次）；不帶就是「未分演出」。內容支援 Markdown，最多 4000 字。',
+      '要放到某一場就帶 show（演出完整名稱或 id，不確定名稱先用 list_notes 看場次）；不帶就是「未分類筆記」。內容支援 Markdown，最多 4000 字。',
     inputSchema: {
       type: 'object',
       properties: {
