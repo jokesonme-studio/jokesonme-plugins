@@ -1,6 +1,6 @@
-// 最後更新：2026-12-14 09:45（台北時間）
-// 誰幫忙的：OpenBot／Claude Opus 5.5
-// 修改摘要：筆記測試改成平台第三輪的三分類（演出筆記／看笑營運／未分類筆記）與場次的演出類別欄位。
+// 最後更新：2026-12-14 16:45（台北時間）
+// 誰幫忙的：看笑小柏 worker（Claude Opus 5.5）
+// 修改摘要：自訂分類：list_notes 的 category 不寫死選項、可篩自訂分類；create_note 帶 category（看笑營運、自訂分類）、和 show 同時帶時轉達平台的 400、平台回的分類不符時講清楚。
 //
 // 看我笑話外掛本機連線程式的測試（spec「Plugin tools」「Note API」）。不連網：平台用假的 fetch。
 import { test } from 'node:test';
@@ -149,7 +149,31 @@ test('列筆記：分類（新三分類或舊的演出類別）與已封存的�
   assert.equal(r.text, '沒有符合的筆記。');
   const p2 = fakePlatform({ 'GET /api/claude/notes?category=%E6%9C%AA%E5%88%86%E9%A1%9E%E7%AD%86%E8%A8%98': { status: 200, body: { notes: [], categories: [], shows: [] } } });
   assert.equal((await tool('list_notes').run(ctxWith(file, p2.fetchImpl), { category: '未分類筆記' })).text, '沒有符合的筆記。');
-  assert.deepEqual(tool('list_notes').inputSchema.properties.category.enum.slice(0, 3), ['演出筆記', '看笑營運', '未分類筆記']);
+  const cat = tool('list_notes').inputSchema.properties.category;
+  assert.equal(cat.enum, undefined, 'category 不能寫死成固定選項（成員可以新增自訂分類）');
+  assert.deepEqual(cat.examples.slice(0, 3), ['演出筆記', '看笑營運', '未分類筆記']);
+  assert.match(tool('list_notes').description, /自訂分類/);
+});
+
+test('列筆記：自訂分類照樣帶在 category；平台不認得的分類轉達平台列出的可用分類', async () => {
+  const file = tmpFile();
+  writeLink(file, { baseUrl: 'http://x', token: TOKEN, name: '柏文' });
+  const p = fakePlatform({
+    'GET /api/claude/notes?category=%E5%8B%9F%E8%B3%87': {
+      status: 200,
+      body: {
+        notes: [{ ...NOTE, id: 'n5', show: null, category: '募資', excerpt: '找贊助' }],
+        categories: [{ category: '演出筆記', count: 0 }, { category: '看笑營運', count: 0 }, { category: '募資', count: 1 }, { category: '未分類筆記', count: 0 }],
+        shows: [],
+      },
+    },
+    'GET /api/claude/notes?category=%E4%BA%82%E5%AF%AB': { status: 400, body: { error: '分類只能是：演出筆記、看笑營運、募資、未分類筆記' } },
+  });
+  const ctx = ctxWith(file, p.fetchImpl);
+  const r = await tool('list_notes').run(ctx, { category: '募資' });
+  assert.match(r.text, /n5｜募資｜—｜/);
+  assert.match(r.text, /募資（1）/);
+  assert.deepEqual(await tool('list_notes').run(ctx, { category: '亂寫' }), { ok: false, error: '分類只能是：演出筆記、看笑營運、募資、未分類筆記' });
 });
 
 test('看一則筆記：全文、分類、場次與網址；找不到時轉達平台的中文原因', async () => {
@@ -239,4 +263,41 @@ test('JSON-RPC：initialize、tools/list、tools/call、通知不回、未知方
   assert.deepEqual(byId[3].result, { content: [{ type: 'text', text: MSG.notLinked }], isError: true });
   assert.equal(byId[4].error.code, -32601);
   assert.deepEqual(byId[5].result, { content: [{ type: 'text', text: MSG.notLinked }], isError: true });
+});
+
+test('新增筆記：帶 category（看笑營運或自訂分類）就送出 category、不送 show；回傳分類與網址', async () => {
+  const file = tmpFile();
+  writeLink(file, { baseUrl: 'http://x', token: TOKEN, name: '柏文' });
+  const p = fakePlatform({
+    'POST /api/claude/notes': { status: 201, body: { id: 'n10', url: 'http://x/ideas?cat=%E7%9C%8B%E7%AC%91%E7%87%9F%E9%81%8B', category: '看笑營運', show: null } },
+  });
+  const ctx = ctxWith(file, p.fetchImpl);
+  const r = await tool('create_note').run(ctx, { text: '下週對帳', category: '看笑營運' });
+  assert.equal(r.text, '已新增筆記（看笑營運）：http://x/ideas?cat=%E7%9C%8B%E7%AC%91%E7%87%9F%E9%81%8B');
+  assert.deepEqual(p.calls[0].body, { text: '下週對帳', category: '看笑營運' });
+  const schema = tool('create_note').inputSchema.properties.category;
+  assert.equal(schema.type, 'string');
+  assert.equal(schema.enum, undefined, '自訂分類不能被 enum 擋掉');
+  assert.match(tool('create_note').description, /category/);
+  assert.match(tool('create_note').description, /擇一/);
+
+  const custom = fakePlatform({ 'POST /api/claude/notes': { status: 201, body: { id: 'n11', url: 'http://x/ideas?cat=%E5%8B%9F%E8%B3%87', category: '募資', show: null } } });
+  assert.equal((await tool('create_note').run(ctxWith(file, custom.fetchImpl), { text: '找贊助', category: '募資' })).text, '已新增筆記（募資）：http://x/ideas?cat=%E5%8B%9F%E8%B3%87');
+});
+
+test('新增筆記：show 和 category 同時帶、或分類不存在時轉達平台的 400；平台回的分類不符時講清楚', async () => {
+  const file = tmpFile();
+  writeLink(file, { baseUrl: 'http://x', token: TOKEN, name: '柏文' });
+  const both = fakePlatform({ 'POST /api/claude/notes': { status: 400, body: { error: 'show 和 category 只能擇一：演出筆記用 show 指定場次；看笑營運或自訂分類用 category，不要同時帶 show' } } });
+  const r = await tool('create_note').run(ctxWith(file, both.fetchImpl), { text: 'x', show: '第 2 季 11 月號', category: '看笑營運' });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /只能擇一/);
+  assert.deepEqual(both.calls[0].body, { text: 'x', show: '第 2 季 11 月號', category: '看笑營運' });
+
+  const unknown = fakePlatform({ 'POST /api/claude/notes': { status: 400, body: { error: '找不到分類「廠商」。分類只能是：演出筆記、看笑營運、未分類筆記' } } });
+  assert.deepEqual(await tool('create_note').run(ctxWith(file, unknown.fetchImpl), { text: 'x', category: '廠商' }), { ok: false, error: '找不到分類「廠商」。分類只能是：演出筆記、看笑營運、未分類筆記' });
+
+  const old = fakePlatform({ 'POST /api/claude/notes': { status: 201, body: { id: 'n12', url: 'http://x/ideas?cat=x', category: '未分類筆記', show: null } } });
+  const o = await tool('create_note').run(ctxWith(file, old.fetchImpl), { text: 'x', category: '看笑營運' });
+  assert.match(o.text, /分類是「未分類筆記」不是「看笑營運」/);
 });
